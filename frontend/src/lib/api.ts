@@ -1,6 +1,64 @@
 const API_BASE = import.meta.env.VITE_API_URL ?? ''
 
+/**
+ * Static demo build (`npm run build:demo`): no backend. Every API call reads a JSON snapshot
+ * exported by scripts/export_static_demo.py into /demo, images are WebP copies, and "running"
+ * a patch replays its precomputed result.
+ */
+export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
+const DEMO_BASE = '/demo'
+
+type DemoIndex = {
+  runs: Record<string, string>
+  default_scene: string
+  default_patch: string | null
+  patches_per_scene: number
+}
+let demoIndex: Promise<DemoIndex> | null = null
+export function loadDemoIndex(): Promise<DemoIndex> {
+  demoIndex ??= fetch(`${DEMO_BASE}/demo-index.json`).then((r) => r.json() as Promise<DemoIndex>)
+  return demoIndex
+}
+
+const DEMO_REPLAY_MS = 2500
+const demoJobStarts = new Map<string, number>()
+
+function demoJsonPath(path: string): string {
+  const [route, query = ''] = path.replace(/^\/api\//, '').split('?')
+  if (route === 'results/frozen') {
+    const q = new URLSearchParams(query)
+    return `${DEMO_BASE}/results/frozen/${q.get('experiment')}__${q.get('role')}.json`
+  }
+  return `${DEMO_BASE}/${route}.json`
+}
+
+async function demoRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  if (path === '/api/jobs' && init?.method === 'POST') {
+    const body = JSON.parse(String(init.body ?? '{}')) as { scene_id?: string; patch_id?: string }
+    const runId = (await loadDemoIndex()).runs[`${body.scene_id}|${body.patch_id}`]
+    if (!runId) {
+      throw new Error(
+        'Demo mode: only precomputed patches can be run. Pick one of the listed patches.',
+      )
+    }
+    demoJobStarts.set(runId, Date.now())
+    return { job_id: runId, status: 'queued' } as T
+  }
+  const res = await fetch(demoJsonPath(path))
+  if (!res.ok) throw new Error(`Not included in this demo (${path})`)
+  const data = await res.json()
+  const jobMatch = path.match(/^\/api\/jobs\/([^/]+)$/)
+  if (jobMatch) {
+    const started = demoJobStarts.get(decodeURIComponent(jobMatch[1]))
+    if (started && Date.now() - started < DEMO_REPLAY_MS) {
+      return { ...data, status: 'running', progress_message: 'Loading precomputed pipeline result…' } as T
+    }
+  }
+  return data as T
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (DEMO_MODE) return demoRequest<T>(path, init)
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
@@ -14,10 +72,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function artifactUrl(rootKey: string, relativePath: string) {
   const clean = relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
+  if (DEMO_MODE) return `${DEMO_BASE}/artifacts/${rootKey}/${clean.replace(/\.png$/i, '.webp')}`
   return `${API_BASE}/api/artifacts/${rootKey}/${clean}`
 }
 
 export function overviewUrl(sceneId: string) {
+  if (DEMO_MODE) return `${DEMO_BASE}/scenes/${encodeURIComponent(sceneId)}/overview.webp`
   return `${API_BASE}/api/scenes/${encodeURIComponent(sceneId)}/overview`
 }
 
@@ -33,6 +93,9 @@ export type PatchLocation = {
 }
 
 export function previewUrl(sceneId: string, patchId: string, kind: 'thermal_colormap' | 'rgb') {
+  if (DEMO_MODE) {
+    return `${DEMO_BASE}/scenes/${encodeURIComponent(sceneId)}/patches/${encodeURIComponent(patchId)}/preview/${kind}.webp`
+  }
   return `${API_BASE}/api/scenes/${encodeURIComponent(sceneId)}/patches/${encodeURIComponent(patchId)}/preview/${kind}`
 }
 
@@ -47,7 +110,7 @@ export type Health = {
   device: string
   inference_busy?: boolean
   missing_requirements?: string[]
-  data_source?: 'local' | 'stream'
+  data_source?: 'local' | 'stream' | 'demo'
   data_source_note?: string
   colorization_version?: string
 }

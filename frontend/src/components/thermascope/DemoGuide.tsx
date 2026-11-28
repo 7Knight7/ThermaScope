@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
+import { DEMO_MODE } from '@/lib/api'
 
 type Props = {
   demoScene?: string
@@ -34,7 +35,9 @@ export function DemoGuide({ demoScene, demoPatch, demoAvailable }: Props) {
             </Link>{' '}
             — select Kerala validation scene and patch {demoAvailable ? demoPatch : '(choose a valid patch)'}.
           </li>
-          <li>Run Pipeline — wait for real CPU inference to complete.</li>
+          <li>{DEMO_MODE
+            ? 'Run Pipeline — shows the precomputed output of the real pipeline for this patch.'
+            : 'Run Pipeline — wait for real CPU inference to complete.'}</li>
           <li>Inspect stage tabs: LR input, bicubic, SwinIR, refined, colorization.</li>
           <li>
             <Link to="/colorization" className="text-accent hover:underline">

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, artifactUrl, COLORIZATION_VERSION, previewUrl, type RunManifest } from '@/lib/api'
+import { api, artifactUrl, COLORIZATION_VERSION, DEMO_MODE, previewUrl, type RunManifest } from '@/lib/api'
+import { Link } from 'react-router-dom'
+import { useScenes } from '@/hooks/useScenes'
+import { patchNumber, runDate, sceneName } from '@/lib/format'
 import { useSelection } from '@/context/SelectionContext'
 import { ImageViewer } from '@/components/thermascope/ImageViewer'
 import { FrozenDisclaimer } from '@/components/thermascope/FrozenDisclaimer'
@@ -47,6 +50,7 @@ function runsForPatch(runs: RunManifest[], sceneId: string, patchId: string): Ru
 export function ColorizationStudioPage() {
   const [params] = useSearchParams()
   const { sceneId, patchId, setSelection } = useSelection()
+  const scenes = useScenes()
   const [matching, setMatching] = useState<RunManifest[]>([])
   const [runId, setRunId] = useState('')
   const [run, setRun] = useState<RunManifest | null>(null)
@@ -124,20 +128,22 @@ export function ColorizationStudioPage() {
     return artifactUrl(rootKey, rootKey === 'ui_runs' ? `${run.run_id}/${clean}` : clean)
   }
   const running = job?.status === 'running' || job?.status === 'queued'
+  const sceneLabel = sceneName(scenes.find((s) => s.scene_id === sceneId), sceneId)
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-text">Colorization Studio</h1>
-        <p className="mt-1 text-sm text-muted">
-          Methods A, B and C for the selected scene and patch. Visualization only; Kelvin arrays are stored separately.
+        <h1 className="text-3xl font-semibold text-text">Colorization Studio</h1>
+        <p className="mt-1 max-w-2xl text-sm text-muted">
+          Three ways to read the same refined temperatures. The colours are for viewing; the temperatures themselves
+          are kept as Kelvin values.
         </p>
       </div>
       <FrozenDisclaimer />
 
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <span className="rounded-lg border border-border-slate bg-surface px-3 py-2 font-mono text-text">
-          {sceneId} · patch {patchId}
+        <span className="rounded-lg border border-border-slate bg-surface px-3 py-2 text-sm text-text" title={`${sceneId} / ${patchId}`}>
+          {sceneLabel} · Patch <span className="font-mono">{patchNumber(patchId)}</span>
         </span>
         {matching.length > 1 && (
           <select
@@ -147,7 +153,7 @@ export function ColorizationStudioPage() {
           >
             {matching.map((r) => (
               <option key={r.run_id} value={r.run_id}>
-                {r.run_id}
+                {runDate(r.run_id) ?? r.run_id}
                 {r.colorization_version === COLORIZATION_VERSION ? '' : ' (before colour fix)'}
               </option>
             ))}
@@ -159,9 +165,12 @@ export function ColorizationStudioPage() {
           disabled={running}
           className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 font-semibold text-midnight hover:bg-accent-dim disabled:opacity-50"
         >
-          <Play className="h-3.5 w-3.5" /> {patch ? 'Re-run this patch' : 'Run this patch'}
+          <Play className="h-3.5 w-3.5" /> {patch ? 'Run this patch again' : 'Run this patch'}
         </button>
-        <span className="text-muted">Change the scene or patch in Processing Studio or Scene Explorer.</span>
+        <span className="text-muted">
+          To change patch, use the{' '}
+          <Link to="/explorer" className="text-accent hover:underline">Scene Explorer</Link>.
+        </span>
       </div>
 
       {job && <JobProgressPanel job={job} elapsedSec={elapsed} />}
@@ -172,7 +181,7 @@ export function ColorizationStudioPage() {
       ) : !patch ? (
         !running && (
           <p className="text-sm text-muted">
-            No colorization yet for patch {patchId}. Use <strong>Run this patch</strong> to create A, B and C for it.
+            Patch {patchNumber(patchId)} hasn't been coloured yet. Use <strong>Run this patch</strong> to create all three views.
           </p>
         )
       ) : (
@@ -214,7 +223,7 @@ export function ColorizationStudioPage() {
               </div>
             )}
           </div>
-          {fileUrl(patch.thermal_kelvin_file) && (
+          {!DEMO_MODE && fileUrl(patch.thermal_kelvin_file) && (
             <p className="text-xs text-muted">
               Kelvin array:{' '}
               <a href={fileUrl(patch.thermal_kelvin_file)!} className="text-accent underline" download>

@@ -1,0 +1,19 @@
+# Vercel only needs the frontend (with its exported demo data) to build the static demo.
+dataset
+outputs
+pretrained
+docs
+tests
+backend
+colorization
+dataset_loader
+evaluation
+models
+pipeline
+preprocessing
+scripts
+sr_data
+streaming
+training
+frontend/node_modules
+frontend/dist

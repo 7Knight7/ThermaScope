@@ -4,7 +4,7 @@ export function AboutPage() {
   return (
     <div className="max-w-3xl space-y-8">
       <div>
-        <h1 className="text-2xl font-semibold text-text">Research & About</h1>
+        <h1 className="text-3xl font-semibold text-text">Research & About</h1>
         <p className="mt-2 text-sm text-muted leading-relaxed">
           ThermaScope implements a physics-aware deep learning workflow for synthetic ×2 thermal super-resolution and
           RGB-guided colorization on Landsat QA-aware patches.

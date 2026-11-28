@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { api, artifactUrl, previewUrl, type RunManifest, type SceneSummary } from '@/lib/api'
+import { api, artifactUrl, DEMO_MODE, previewUrl, type RunManifest } from '@/lib/api'
+import { PatchPicker } from '@/components/thermascope/PatchPicker'
+import { useScenes } from '@/hooks/useScenes'
+import { fmtDuration, patchNumber, sceneName, splitLabel } from '@/lib/format'
 import { useSelection } from '@/context/SelectionContext'
 import { FrozenDisclaimer } from '@/components/thermascope/FrozenDisclaimer'
 import { ImageViewer } from '@/components/thermascope/ImageViewer'
@@ -26,9 +29,7 @@ const TABS = [
 export function ProcessingStudioPage() {
   const [params] = useSearchParams()
   const { sceneId, patchId, setSelection } = useSelection()
-  const [scenes, setScenes] = useState<SceneSummary[]>([])
-  const [patches, setPatches] = useState<string[]>([])
-  const [patchSearch, setPatchSearch] = useState('')
+  const scenes = useScenes()
   const [frozen, setFrozen] = useState<Record<string, unknown> | null>(null)
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('preview_thermal')
   const [jobId, setJobId] = useState<string | null>(null)
@@ -46,14 +47,8 @@ export function ProcessingStudioPage() {
   }, [params, setSelection])
 
   useEffect(() => {
-    api.scenes().then(setScenes)
     api.overview().then((o) => setFrozen(o.frozen_config_summary))
   }, [])
-
-  useEffect(() => {
-    if (!sceneId) return
-    api.patches(sceneId, 600, 0).then((r) => setPatches(r.patch_ids))
-  }, [sceneId])
 
   // Outputs live on the server, not in this page: on (re)entry or a new selection, show the latest
   // finished run for this scene/patch, or resume watching one that is still running.
@@ -163,64 +158,49 @@ export function ProcessingStudioPage() {
     }
   }
 
-  const filtered = patches.filter((p) => p.includes(patchSearch.replace(/\D/g, '').padStart(6, '0').slice(-6) || patchSearch))
-
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-text">Processing Studio</h1>
-        <p className="mt-1 text-sm text-muted max-w-2xl">
-          Live CPU pipeline: synthetic LR → SwinIR-S ×2 → consistency refinement (β=1.0) → colorization.
+        <h1 className="text-3xl font-semibold text-text">Processing Studio</h1>
+        <p className="mt-1 max-w-2xl text-sm text-muted">
+          Pick a patch and run it through the pipeline: degrade to a coarse input, super-resolve ×2 with SwinIR,
+          correct it against the measured temperatures, then colour it.
+          {DEMO_MODE && ' In this demo the run replays its saved result.'}
         </p>
       </div>
 
       <FrozenDisclaimer />
 
-      <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-4">
           <div className="rounded-xl border border-border-slate bg-surface p-4 shadow-glow space-y-3">
-            <label className="text-[10px] font-semibold uppercase tracking-wide text-muted-dim">Scene</label>
+            <label htmlFor="studio-scene" className="block text-sm font-semibold text-text">Scene</label>
             <select
-              className="w-full rounded-lg border border-border-slate bg-midnight px-3 py-2 text-xs font-mono text-text"
+              id="studio-scene"
+              className="w-full rounded-lg border border-border-slate bg-midnight px-3 py-2 text-sm text-text"
               value={sceneId}
               onChange={(e) => setSelection(e.target.value, patchId)}
             >
               {scenes.map((s) => (
                 <option key={s.scene_id} value={s.scene_id}>
-                  {s.split_role} · {s.region?.slice(0, 36) ?? s.scene_id}
+                  {sceneName(s)} ({splitLabel(s.split_role)})
                 </option>
               ))}
             </select>
-            <label className="text-[10px] font-semibold uppercase tracking-wide text-muted-dim">Patch ID</label>
-            <input
-              className="w-full rounded-lg border border-border-slate bg-midnight px-3 py-2 text-xs font-mono"
-              placeholder="Search patch…"
-              value={patchSearch || patchId}
-              onChange={(e) => setPatchSearch(e.target.value)}
-              onBlur={() => {
-                const d = patchSearch.replace(/\D/g, '')
-                if (d) setSelection(sceneId, d.padStart(6, '0'))
-              }}
+            <p className="pt-1 text-sm font-semibold text-text">Patch</p>
+            <PatchPicker
+              sceneId={sceneId}
+              patchId={patchId}
+              sceneTotal={scenes.find((x) => x.scene_id === sceneId)?.patches_after_qa}
+              onSelect={(p) => setSelection(sceneId, p)}
             />
-            <select
-              className="w-full rounded-lg border border-border-slate bg-midnight px-3 py-2 text-xs font-mono max-h-24"
-              size={4}
-              value={patchId}
-              onChange={(e) => setSelection(sceneId, e.target.value)}
-            >
-              {(patchSearch ? filtered : patches.slice(0, 120)).map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
             <button
               type="button"
               disabled={submitting || job?.status === 'running'}
               onClick={runPipeline}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-3 text-sm font-semibold text-midnight hover:bg-accent-dim disabled:opacity-50 transition-colors"
             >
-              <Play className="h-4 w-4" /> Run pipeline
+              <Play className="h-4 w-4" /> Run patch {patchNumber(patchId)}
             </button>
             {error && <p className="text-xs text-error">{error}</p>}
             {job && (job.status === 'running' || job.status === 'queued' || job.status === 'failed') && (
@@ -228,32 +208,33 @@ export function ProcessingStudioPage() {
             )}
             {run?.status === 'completed' && (
               <div className="text-xs text-success">
-                Done in {Number(run.runtime_s).toFixed(1)}s ·{' '}
+                Finished in {fmtDuration(run.runtime_s)}{DEMO_MODE && ' (original CPU run)'}.{' '}
                 <Link to={`/results?run=${run.run_id}`} className="text-accent underline">
-                  Results
+                  See its metrics
                 </Link>
               </div>
             )}
           </div>
 
           <div className="rounded-xl border border-border-slate bg-surface p-4">
-            <h3 className="flex items-center gap-2 text-xs font-semibold text-text">
-              <Lock className="h-3.5 w-3.5 text-accent" /> Frozen configuration
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-text">
+              <Lock className="h-3.5 w-3.5 text-accent" /> Fixed settings
             </h3>
-            <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-midnight p-2 text-[10px] font-mono text-muted">
-              {JSON.stringify(frozen, null, 2)}
-            </pre>
+            <p className="mt-1 text-xs text-muted-dim">Locked for the reported experiments; not adjustable here.</p>
+            <FrozenSettings frozen={frozen} />
           </div>
         </div>
 
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-1 border-b border-border-slate pb-2">
+        <div className="min-w-0 space-y-4">
+          <div className="-mx-1 flex gap-1 overflow-x-auto border-b border-border-slate px-1 pb-2" role="tablist">
             {TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                role="tab"
+                aria-selected={tab === t.id}
+                className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                   tab === t.id ? 'bg-accent/15 text-accent' : 'text-muted hover:text-text'
                 }`}
               >
@@ -304,5 +285,30 @@ export function ProcessingStudioPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+function FrozenSettings({ frozen }: { frozen: Record<string, unknown> | null }) {
+  if (!frozen) return <p className="mt-3 text-xs text-muted">Loading…</p>
+  const deg = (frozen.degradation ?? {}) as Record<string, unknown>
+  const cmap = frozen.colormap_kelvin as [number, number] | undefined
+  const rows: Array<[string, string]> = [
+    ['Upscale factor', `×${deg.scale ?? 2}`],
+    ['Input blur (σ)', `${deg.blur_sigma_hr_pixels ?? '—'} px`],
+    ['Input noise', `${deg.noise_std_kelvin ?? '—'} K`],
+    ['Downsampling', String(deg.downsample_method ?? '—')],
+    ['Refinement strength (β)', String(frozen.refinement_beta ?? '—')],
+    ['Colour scale', cmap ? `${cmap[0]}–${cmap[1]} K` : '—'],
+    ['Random seed', String(frozen.eval_seed ?? '—')],
+  ]
+  return (
+    <dl className="mt-3 divide-y divide-border-slate/60 text-xs">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-3 py-1.5">
+          <dt className="text-muted">{k}</dt>
+          <dd className="font-mono text-text">{v}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
