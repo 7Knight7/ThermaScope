@@ -9,7 +9,15 @@ type Props = {
   downloadName?: string
 }
 
-export function ImageViewer({ src, alt, className, downloadName }: Props) {
+/**
+ * Keyed by src so each new image starts fresh: a failed or loading state (and zoom/pan) from a
+ * previous image must never carry over to the next one.
+ */
+export function ImageViewer(props: Props) {
+  return <ImageViewerInner key={props.src} {...props} />
+}
+
+function ImageViewerInner({ src, alt, className, downloadName }: Props) {
   const [scale, setScale] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -49,7 +57,12 @@ export function ImageViewer({ src, alt, className, downloadName }: Props) {
       >
         {loading && !error && <Loader2 className="absolute h-8 w-8 animate-spin text-accent" />}
         {error ? (
-          <p className="text-sm text-muted">Failed to load image</p>
+          <p className="px-4 text-center text-sm text-muted">
+            This image couldn't be loaded.{' '}
+            <button type="button" className="text-accent underline" onClick={() => { setError(false); setLoading(true) }}>
+              Try again
+            </button>
+          </p>
         ) : (
           <img
             src={src}

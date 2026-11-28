@@ -137,6 +137,7 @@ export function SceneExplorerPage() {
             </dl>
           )}
 
+          {patchId ? (
           <div className="grid gap-4 md:grid-cols-2">
             <figure className="space-y-2">
               <ImageViewer src={previewUrl(sceneId, patchId, 'thermal_colormap')} alt="Thermal reference (30 m)" />
@@ -147,6 +148,9 @@ export function SceneExplorerPage() {
               <figcaption className="text-xs text-muted">True-colour view of the same ground, for orientation.</figcaption>
             </figure>
           </div>
+          ) : (
+            <p className="py-16 text-center text-sm text-muted">Loading this scene's patches…</p>
+          )}
 
           <p className="flex items-start gap-2 text-xs text-muted-dim">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

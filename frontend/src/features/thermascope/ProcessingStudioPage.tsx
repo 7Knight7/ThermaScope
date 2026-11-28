@@ -138,9 +138,9 @@ export function ProcessingStudioPage() {
   function tabImageSrc(): string | null {
     switch (tab) {
       case 'preview_thermal':
-        return previewUrl(sceneId, patchId, 'thermal_colormap')
+        return patchId ? previewUrl(sceneId, patchId, 'thermal_colormap') : null
       case 'preview_rgb':
-        return previewUrl(sceneId, patchId, 'rgb')
+        return patchId ? previewUrl(sceneId, patchId, 'rgb') : null
       case 'input_lr':
         return stageUrl('input_lr')
       case 'bicubic':
