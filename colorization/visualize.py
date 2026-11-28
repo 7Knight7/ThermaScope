@@ -46,7 +46,7 @@ def save_comparison_panel(
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     n = len(panels)
-    fig, axes = plt.subplots(1, n, figsize=(3.2 * n, 3.6))
+    fig, axes = plt.subplots(1, n, figsize=(3.2 * n + 0.8, 3.6), layout="constrained")
     if n == 1:
         axes = [axes]
     mappable = None
@@ -60,6 +60,5 @@ def save_comparison_panel(
         sm.set_array([])
         fig.colorbar(sm, ax=axes, fraction=0.02, pad=0.01, label="Temperature (K)")
     fig.suptitle("Fixed Kelvin scale across methods (visualization only)", fontsize=10)
-    fig.tight_layout()
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)

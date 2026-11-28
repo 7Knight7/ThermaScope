@@ -57,3 +57,46 @@ def test_apply_all_methods_keys():
     out = apply_all_methods(ColorizationInputs(thermal, rgb, valid))
     assert set(out) >= {"standard_colormap", "rgb_guided", "rgb_overlay", "thermal_kelvin_unchanged"}
     assert out["thermal_kelvin_unchanged"]
+
+
+def test_box_filter_matches_uniform_mean():
+    from colorization._boxfilter import box_filter
+
+    x = np.random.default_rng(1).normal(size=(30, 41))
+    for r in (1, 3, 8):
+        pad = np.pad(x, r, mode="edge")
+        ref = np.array([[pad[i:i + 2 * r + 1, j:j + 2 * r + 1].mean() for j in range(41)] for i in range(30)])
+        assert np.allclose(box_filter(x, r), ref)
+    assert np.allclose(box_filter(np.ones((10, 10)), 2), 1.0)
+
+
+def test_display_rgb_is_true_colour_order():
+    from colorization.methods import reflectance_to_display_rgb
+
+    refl = np.full((8, 8, 3), 0.02)  # stored as SR_B2 (blue), SR_B3 (green), SR_B4 (red)
+    refl[:4, :, 2] = 0.30  # red band bright in the top half
+    disp = reflectance_to_display_rgb(refl, np.ones((8, 8), bool))
+    assert disp[0, 0, 0] > 0.9 and disp[0, 0, 2] < 0.1  # shown as red, not blue
+
+
+def test_display_rgb_stretch_is_not_dark():
+    from colorization.methods import reflectance_to_display_rgb
+
+    rng = np.random.default_rng(2)
+    refl = rng.uniform(0.02, 0.07, (64, 64, 3))  # dark vegetated scene like Kerala
+    disp = reflectance_to_display_rgb(refl, np.ones((64, 64), bool))
+    assert 0.3 < disp.mean() < 0.7
+
+
+def test_rgb_boundaries_visible_and_colours_kept_elsewhere():
+    h = 64
+    thermal = np.full((h, h), 305.0)
+    rgb = np.full((h, h, 3), 0.03)
+    rgb[:, 32:] = 0.15  # one sharp land-cover boundary at column 32
+    valid = np.ones((h, h), bool)
+    cfg = GuidedColorizationConfig()
+    a, _ = method_standard_colormap(thermal, valid, cfg.colormap)
+    b, _ = method_rgb_guided(thermal, rgb, valid, cfg)
+    diff = np.abs(a - b).max(-1)
+    assert diff[:, 31:33].min() > 0.2  # boundary clearly drawn
+    assert diff[:, :28].max() == 0 and diff[:, 36:].max() == 0  # temperature colours untouched

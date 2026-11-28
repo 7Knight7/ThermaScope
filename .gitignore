@@ -10,3 +10,4 @@ outputs/ui_runs/
 frontend/node_modules/
 frontend/dist/
 .pytest_cache/
+dataset/processed_qa_stream/

@@ -76,6 +76,11 @@ def run_integrated_patch(
         raise RuntimeError("inputs thermal_kelvin mutated after colorization")
 
     method_files = {}
+    titles = {
+        "A_standard_colormap": "A thermal colormap",
+        "B_rgb_guided": "B colormap + RGB boundaries (cyan lines: RGB only, not temperature)",
+        "C_rgb_overlay": "C thermal over true-colour RGB",
+    }
     for method, label in [
         ("standard_colormap", "A_standard_colormap"),
         ("rgb_guided", "B_rgb_guided"),
@@ -88,7 +93,7 @@ def run_integrated_patch(
             vmin_k=config.colormap.vmin_kelvin,
             vmax_k=config.colormap.vmax_kelvin,
             cmap_name=config.colormap.cmap_name,
-            title=f"{label} patch {pref.patch_key}",
+            title=f"{titles[label]}\npatch {pref.patch_key}",
         )
         method_files[label] = str((patch_out / f"{label}.png").relative_to(output_dir))
 
@@ -96,7 +101,7 @@ def run_integrated_patch(
         patch_out / "comparison_side_by_side.png",
         [
             ("A colormap", colors["standard_colormap"]["rgba"]),
-            ("B RGB-guided", colors["rgb_guided"]["rgba"]),
+            ("B + RGB boundaries (cyan)", colors["rgb_guided"]["rgba"]),
             ("C overlay", colors["rgb_overlay"]["rgba"]),
         ],
         vmin_k=config.colormap.vmin_kelvin,

@@ -46,14 +46,18 @@ def load_frozen_config(
     processed_root: Path | None = None,
     method_spec: Path | None = None,
 ) -> FrozenExperimentConfig:
-    """Load beta from METHOD.txt; other params match physics_refinement_v1 / colorization v1."""
+    """Load beta from METHOD.txt; other params match physics_refinement_v1 / colorization v2.
+
+    Colorization is visualization only; v2 (RGB band order, stretch, method-B boundary lines)
+    does not change any Kelvin output or metric.
+    """
     mpath = (method_spec or METHOD_SPEC).resolve()
     if not mpath.is_file():
         raise FileNotFoundError(f"Missing frozen method spec: {mpath}")
     beta = float(json.loads(mpath.read_text(encoding="utf-8"))["beta"])
 
     colormap = ColormapConfig(vmin_kelvin=295.0, vmax_kelvin=320.0, cmap_name="inferno")
-    guided = GuidedColorizationConfig(colormap=colormap, radius=8, eps=0.02, edge_mix=0.35)
+    guided = GuidedColorizationConfig(colormap=colormap)
     overlay = OverlayConfig(colormap=colormap, thermal_weight=0.55)
 
     return FrozenExperimentConfig(

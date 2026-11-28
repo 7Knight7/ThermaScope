@@ -1,110 +1,229 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, artifactUrl, previewUrl, type RunManifest } from '@/lib/api'
+import { api, artifactUrl, COLORIZATION_VERSION, previewUrl, type RunManifest } from '@/lib/api'
+import { useSelection } from '@/context/SelectionContext'
 import { ImageViewer } from '@/components/thermascope/ImageViewer'
 import { FrozenDisclaimer } from '@/components/thermascope/FrozenDisclaimer'
-import { Loader2 } from 'lucide-react'
+import { JobProgressPanel } from '@/components/thermascope/JobProgressPanel'
+import { Loader2, Play } from 'lucide-react'
 
 const METHODS = [
-  { key: 'A_standard_colormap', legend: 'A_standard_colormap_legend', label: 'A — Standard colormap' },
-  { key: 'B_rgb_guided', legend: 'B_rgb_guided_legend', label: 'B — RGB-guided' },
-  { key: 'C_rgb_overlay', legend: 'C_rgb_overlay_legend', label: 'C — RGB overlay' },
+  {
+    key: 'A_standard_colormap',
+    label: 'A — Standard colormap',
+    note: 'Colour = predicted surface temperature on a fixed 295–320 K scale.',
+  },
+  {
+    key: 'B_rgb_guided',
+    label: 'B — RGB boundaries',
+    note: 'Same colours as A. Cyan lines mark land-cover boundaries found in the RGB image; they are not temperature information.',
+  },
+  {
+    key: 'C_rgb_overlay',
+    label: 'C — RGB overlay',
+    note: '55% thermal colours blended with 45% true-colour RGB for geographic context; blending lowers thermal contrast.',
+  },
 ] as const
+
+type RunPatch = NonNullable<RunManifest['patches']>[number]
+
+function runPatchIds(r: RunManifest): string[] {
+  return r.patches?.map((p) => p.patch_id) ?? r.patch_ids ?? (r.patch_id ? [r.patch_id] : [])
+}
+
+function runScene(r: RunManifest): string | undefined {
+  return r.scene_id ?? r.patches?.[0]?.scene_id
+}
+
+/** Runs that produced colorizations for this scene/patch: current colorization first, then newest. */
+function runsForPatch(runs: RunManifest[], sceneId: string, patchId: string): RunManifest[] {
+  const mine = runs.filter((r) => r.status === 'completed' && runScene(r) === sceneId && runPatchIds(r).includes(patchId))
+  return [
+    ...mine.filter((r) => r.colorization_version === COLORIZATION_VERSION),
+    ...mine.filter((r) => r.colorization_version !== COLORIZATION_VERSION),
+  ]
+}
 
 export function ColorizationStudioPage() {
   const [params] = useSearchParams()
-  const [runs, setRuns] = useState<RunManifest[]>([])
-  const [runId, setRunId] = useState(params.get('run') ?? '')
+  const { sceneId, patchId, setSelection } = useSelection()
+  const [matching, setMatching] = useState<RunManifest[]>([])
+  const [runId, setRunId] = useState('')
   const [run, setRun] = useState<RunManifest | null>(null)
-  const [method, setMethod] = useState(0)
-  const [patchIdx, setPatchIdx] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [job, setJob] = useState<RunManifest | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
-    api.history().then((r) => {
-      const done = r.filter((x) => x.status === 'completed')
-      setRuns(done)
-      if (params.get('run')) setRunId(params.get('run')!)
-      else if (!runId && done[0]?.run_id) setRunId(done[0].run_id)
-    }).finally(() => setLoading(false))
-  }, [])
+    const s = params.get('scene')
+    const p = params.get('patch')
+    if (s && p) setSelection(s, p)
+  }, [params, setSelection])
+
+  // An explicit ?run= link (e.g. from Experiment History) selects that run and its first patch.
+  useEffect(() => {
+    const id = params.get('run')
+    if (!id) return
+    api.run(id).then((r) => {
+      const full = r.manifest ? { ...r, ...r.manifest } : r
+      const first = full.patches?.[0]
+      if (first) setSelection(first.scene_id, first.patch_id)
+      setRunId(id)
+    })
+  }, [params, setSelection])
+
+  const refresh = useCallback(async () => {
+    const all = await api.history()
+    const found = runsForPatch(all, sceneId, patchId)
+    setMatching(found)
+    setRunId((cur) => (cur && found.some((r) => r.run_id === cur) ? cur : (found[0]?.run_id ?? '')))
+  }, [sceneId, patchId])
 
   useEffect(() => {
-    if (!runId) return
-    api.run(runId).then(setRun)
+    setLoading(true)
+    setRun(null)
+    refresh().finally(() => setLoading(false))
+  }, [refresh])
+
+  useEffect(() => {
+    if (!runId) {
+      setRun(null)
+      return
+    }
+    api.run(runId).then((r) => setRun(r.manifest ? { ...r, ...r.manifest } : r))
   }, [runId])
 
-  if (loading) return <Loader2 className="mx-auto h-8 w-8 animate-spin text-accent" />
+  async function runThisPatch() {
+    setError(null)
+    setElapsed(0)
+    try {
+      const { job_id } = await api.submitJob({ mode: 'single', scene_id: sceneId, patch_id: patchId })
+      const t0 = Date.now()
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 1200))
+        const j = await api.job(job_id)
+        setJob(j)
+        setElapsed((Date.now() - t0) / 1000)
+        if (j.status === 'completed' || j.status === 'failed') break
+      }
+      await refresh()
+      setRunId(job_id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setJob((j) => (j?.status === 'failed' ? j : null))
+    }
+  }
 
   const rootKey = run?.output_root_key ?? 'ui_runs'
-  const patch = run?.patches?.[patchIdx]
-  const m = METHODS[method]
-  const rel = patch?.colorization_outputs?.[m.key]?.replace(/\\/g, '/')
-  const imgPath = rel && run?.run_id ? (rootKey === 'ui_runs' ? `${run.run_id}/${rel}` : rel) : null
-  const legendRel = rel?.replace('.png', '_legend.png')
-  const legendPath = legendRel && run?.run_id ? (rootKey === 'ui_runs' ? `${run.run_id}/${legendRel}` : legendRel) : null
-  const kelvinRel = patch?.thermal_kelvin_file?.replace(/\\/g, '/')
-  const kelvinPath = kelvinRel && run?.run_id && rootKey === 'ui_runs' ? `${run.run_id}/${kelvinRel}` : kelvinRel
+  const patch: RunPatch | undefined = run?.patches?.find((p) => p.scene_id === sceneId && p.patch_id === patchId)
+  const fileUrl = (rel?: string) => {
+    const clean = rel?.replace(/\\/g, '/')
+    if (!clean || !run?.run_id) return null
+    return artifactUrl(rootKey, rootKey === 'ui_runs' ? `${run.run_id}/${clean}` : clean)
+  }
+  const running = job?.status === 'running' || job?.status === 'queued'
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold text-text">Colorization Studio</h1>
-        <p className="mt-1 text-sm text-muted">Visualization-only RGB guidance; Kelvin arrays stored separately.</p>
+        <p className="mt-1 text-sm text-muted">
+          Methods A, B and C for the selected scene and patch. Visualization only; Kelvin arrays are stored separately.
+        </p>
       </div>
       <FrozenDisclaimer />
 
-      <div className="flex flex-wrap gap-3">
-        <select className="rounded-lg border border-border-slate bg-surface px-3 py-2 text-xs" value={runId} onChange={(e) => setRunId(e.target.value)}>
-          <option value="">Select run…</option>
-          {runs.map((r) => (
-            <option key={r.run_id} value={r.run_id}>{r.run_id}</option>
-          ))}
-        </select>
-        {run && (run.patches?.length ?? 0) > 1 && (
-          <select className="rounded-lg border border-border-slate bg-surface px-3 py-2 text-xs" value={patchIdx} onChange={(e) => setPatchIdx(Number(e.target.value))}>
-            {run.patches!.map((p, i) => (
-              <option key={p.patch_id} value={i}>{p.patch_id}</option>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <span className="rounded-lg border border-border-slate bg-surface px-3 py-2 font-mono text-text">
+          {sceneId} · patch {patchId}
+        </span>
+        {matching.length > 1 && (
+          <select
+            className="rounded-lg border border-border-slate bg-surface px-3 py-2"
+            value={runId}
+            onChange={(e) => setRunId(e.target.value)}
+          >
+            {matching.map((r) => (
+              <option key={r.run_id} value={r.run_id}>
+                {r.run_id}
+                {r.colorization_version === COLORIZATION_VERSION ? '' : ' (before colour fix)'}
+              </option>
             ))}
           </select>
         )}
-        <div className="flex gap-1">
-          {METHODS.map((x, i) => (
-            <button
-              key={x.key}
-              type="button"
-              onClick={() => setMethod(i)}
-              className={`rounded-lg px-3 py-2 text-[11px] font-medium ${i === method ? 'bg-accent/15 text-accent' : 'text-muted border border-border-slate'}`}
-            >
-              {x.label.split('—')[0]}
-            </button>
-          ))}
-        </div>
+        <button
+          type="button"
+          onClick={runThisPatch}
+          disabled={running}
+          className="flex items-center gap-2 rounded-lg bg-accent px-3 py-2 font-semibold text-midnight hover:bg-accent-dim disabled:opacity-50"
+        >
+          <Play className="h-3.5 w-3.5" /> {patch ? 'Re-run this patch' : 'Run this patch'}
+        </button>
+        <span className="text-muted">Change the scene or patch in Processing Studio or Scene Explorer.</span>
       </div>
 
-      {!imgPath ? (
-        <p className="text-sm text-muted">No colorization outputs — run the pipeline first.</p>
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <ImageViewer src={artifactUrl(rootKey, imgPath)} alt={m.label} downloadName={`${m.key}.png`} />
-          {legendPath && <ImageViewer src={artifactUrl(rootKey, legendPath)} alt="Legend" />}
-          {patch && (
-            <ImageViewer
-              src={previewUrl(patch.scene_id, patch.patch_id, 'rgb')}
-              alt="RGB context"
-            />
-          )}
-        </div>
-      )}
+      {job && <JobProgressPanel job={job} elapsedSec={elapsed} />}
+      {error && <p className="text-sm text-error">{error}</p>}
 
-      {kelvinPath && (
-        <p className="text-xs text-muted">
-          Kelvin array:{' '}
-          <a href={artifactUrl(rootKey, kelvinPath)} className="text-accent underline" download>
-            download .npy
-          </a>{' '}
-          (not embedded in PNG)
-        </p>
+      {loading ? (
+        <Loader2 className="mx-auto h-8 w-8 animate-spin text-accent" />
+      ) : !patch ? (
+        !running && (
+          <p className="text-sm text-muted">
+            No colorization yet for patch {patchId}. Use <strong>Run this patch</strong> to create A, B and C for it.
+          </p>
+        )
+      ) : (
+        <>
+          {run && run.colorization_version !== COLORIZATION_VERSION && (
+            <p className="text-xs text-warning">
+              This run was made before the colour fix (RGB bands were swapped and too dark, and B was almost identical
+              to A). Re-run the patch for corrected images; if the top bar shows RESTART API, restart the API first.
+            </p>
+          )}
+          <div className="grid gap-4 lg:grid-cols-3">
+            {METHODS.map((m) => {
+              const src = fileUrl(patch.colorization_outputs?.[m.key])
+              return (
+                <div key={m.key} className="space-y-2">
+                  <h3 className="text-sm font-semibold text-text">{m.label}</h3>
+                  {src ? (
+                    <ImageViewer src={src} alt={m.label} downloadName={`${m.key}_${patchId}.png`} />
+                  ) : (
+                    <p className="text-xs text-muted">Not produced by this run.</p>
+                  )}
+                  <p className="text-xs text-muted">{m.note}</p>
+                </div>
+              )
+            })}
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold text-text">True-colour RGB (input context)</h3>
+              <ImageViewer src={previewUrl(sceneId, patchId, 'rgb')} alt="True-colour RGB" />
+            </div>
+            {fileUrl(patch.colorization_outputs?.A_standard_colormap?.replace('.png', '_legend.png')) && (
+              <div className="space-y-2">
+                <h3 className="text-sm font-semibold text-text">Kelvin legend</h3>
+                <ImageViewer
+                  src={fileUrl(patch.colorization_outputs?.A_standard_colormap?.replace('.png', '_legend.png'))!}
+                  alt="Legend"
+                />
+              </div>
+            )}
+          </div>
+          {fileUrl(patch.thermal_kelvin_file) && (
+            <p className="text-xs text-muted">
+              Kelvin array:{' '}
+              <a href={fileUrl(patch.thermal_kelvin_file)!} className="text-accent underline" download>
+                download .npy
+              </a>{' '}
+              (not embedded in PNG)
+            </p>
+          )}
+        </>
       )}
     </div>
   )

@@ -7,6 +7,7 @@ import { FrozenDisclaimer } from '@/components/thermascope/FrozenDisclaimer'
 import { ImageViewer } from '@/components/thermascope/ImageViewer'
 import { CompareSlider } from '@/components/thermascope/CompareSlider'
 import { JobProgressPanel } from '@/components/thermascope/JobProgressPanel'
+import { SceneOverview } from '@/components/thermascope/SceneOverview'
 import { Play, Lock } from 'lucide-react'
 
 const TABS = [
@@ -18,6 +19,8 @@ const TABS = [
   { id: 'refined', label: 'Refined' },
   { id: 'color_a', label: 'Colormap A' },
   { id: 'compare', label: 'Compare' },
+  { id: 'error_maps', label: 'Error maps' },
+  { id: 'overview', label: 'Scene overview' },
 ] as const
 
 export function ProcessingStudioPage() {
@@ -51,6 +54,35 @@ export function ProcessingStudioPage() {
     if (!sceneId) return
     api.patches(sceneId, 600, 0).then((r) => setPatches(r.patch_ids))
   }, [sceneId])
+
+  // Outputs live on the server, not in this page: on (re)entry or a new selection, show the latest
+  // finished run for this scene/patch, or resume watching one that is still running.
+  useEffect(() => {
+    if (!sceneId || !patchId) return
+    let cancelled = false
+    setActiveRun((r) => (r && r.scene_id === sceneId && r.patch_id === patchId ? r : null))
+    api
+      .runs()
+      .then((runs) => {
+        if (cancelled) return
+        const mine = runs.filter(
+          (r) => r.mode === 'single' && r.scene_id === sceneId && (r.patch_id ?? r.patch_ids?.[0]) === patchId,
+        )
+        const live = mine.find((r) => r.status === 'running' || r.status === 'queued')
+        if (live) {
+          setJobId(live.run_id)
+          return
+        }
+        const done = mine.find((r) => r.status === 'completed' && r.stage_artifacts)
+        if (done) setActiveRun((cur) => cur ?? done)
+      })
+      .catch(() => {
+        /* history is optional */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sceneId, patchId])
 
   useEffect(() => {
     if (!jobId) return
@@ -93,6 +125,10 @@ export function ProcessingStudioPage() {
   }
 
   const run = activeRun
+  const jobRunning = job?.status === 'running' || job?.status === 'queued'
+  const pendingMessage = jobRunning
+    ? 'Pipeline running — this output appears when the run finishes.'
+    : 'Run pipeline to generate this stage output.'
   const rootKey = run?.output_root_key ?? 'ui_runs'
   const rid = run?.run_id ?? jobId ?? ''
   const stages = run?.stage_artifacts ?? {}
@@ -228,17 +264,39 @@ export function ProcessingStudioPage() {
 
           <AnimatePresence mode="wait">
             <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-              {tab === 'compare' ? (
+              {tab === 'overview' ? (
+                <SceneOverview sceneId={sceneId} patchId={patchId} />
+              ) : tab === 'error_maps' ? (
+                stageUrl('error_maps') ? (
+                  <div className="space-y-2">
+                    <ImageViewer src={stageUrl('error_maps')!} alt="Error maps" downloadName={`thermascope_error_maps_${patchId}.png`} />
+                    <p className="text-xs text-muted">
+                      Each map shows |prediction − 30 m Landsat reference| in Kelvin on the same 0–1 K scale: darker means
+                      closer to the reference. The mean error under each map is the per-patch MAE for this run.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted py-12 text-center">
+                    {jobRunning
+                      ? pendingMessage
+                      : run
+                        ? 'This run was made before error maps were added. Run the pipeline again for this patch.'
+                        : 'Run pipeline to generate error maps.'}
+                  </p>
+                )
+              ) : tab === 'compare' ? (
                 stageUrl('bicubic') && stageUrl('refined') ? (
                   <CompareSlider beforeSrc={stageUrl('bicubic')!} afterSrc={stageUrl('refined')!} beforeLabel="Bicubic" afterLabel="Refined" />
                 ) : (
-                  <p className="text-sm text-muted py-12 text-center">Run pipeline to enable bicubic vs refined comparison.</p>
+                  <p className="text-sm text-muted py-12 text-center">
+                    {jobRunning ? pendingMessage : 'Run pipeline to enable bicubic vs refined comparison.'}
+                  </p>
                 )
               ) : tabImageSrc() ? (
                 <ImageViewer src={tabImageSrc()!} alt={tab} downloadName={`thermascope_${tab}.png`} />
               ) : (
                 <p className="text-sm text-muted py-12 text-center">
-                  {tab.startsWith('preview_') ? 'Loading reference preview…' : 'Run pipeline to generate this stage output.'}
+                  {tab.startsWith('preview_') ? 'Loading reference preview…' : pendingMessage}
                 </p>
               )}
             </motion.div>

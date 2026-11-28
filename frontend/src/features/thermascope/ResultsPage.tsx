@@ -14,6 +14,13 @@ export function ResultsPage() {
   const [runId, setRunId] = useState(params.get('run') ?? '')
   const [run, setRun] = useState<RunManifest | null>(null)
   const [loading, setLoading] = useState(true)
+  const [regions, setRegions] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    api.scenes().then((ss) =>
+      setRegions(Object.fromEntries(ss.map((s) => [s.scene_id, s.region?.split(',')[0] ?? s.scene_id]))),
+    )
+  }, [])
 
   useEffect(() => {
     api.history().then((r) => {
@@ -32,14 +39,17 @@ export function ResultsPage() {
 
   useEffect(() => {
     if (!runId) return
-    api.run(runId).then(setRun).catch(() => setRun(null))
+    api
+      .run(runId)
+      .then((r) => setRun(r.manifest ? { ...r, ...r.manifest } : r))
+      .catch(() => setRun(null))
   }, [runId])
 
   if (loading) return <Loader2 className="mx-auto h-8 w-8 animate-spin text-accent" />
 
   const chartData =
     frozen?.per_scene.map((s) => ({
-      scene: s.scene_id.split('_').slice(-2)[0] ?? s.scene_id,
+      scene: regions[s.scene_id] ?? s.scene_id.split('_')[2] ?? s.scene_id,
       bicubic: s.metrics.bicubic?.rmse_kelvin,
       swinir: s.metrics.swinir_pretrained?.rmse_kelvin,
       refined: s.metrics.swinir_consistency_refined?.rmse_kelvin,

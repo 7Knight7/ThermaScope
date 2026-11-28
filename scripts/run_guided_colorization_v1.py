@@ -34,10 +34,10 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ROOT = PROJECT_ROOT / "dataset" / "processed_qa"
-DEFAULT_OUT = PROJECT_ROOT / "outputs" / "colorization" / "guided_colorization_v1"
+DEFAULT_OUT = PROJECT_ROOT / "outputs" / "colorization" / COLORIZATION_VERSION  # v1 outputs are kept as frozen history
 KERALA = "LC08_L2SP_144053_20250225_02_T1"
 FIXED_KELVIN = ColormapConfig(vmin_kelvin=295.0, vmax_kelvin=320.0, cmap_name="inferno")
-GUIDED = GuidedColorizationConfig(colormap=FIXED_KELVIN, radius=8, eps=0.02, edge_mix=0.35)
+GUIDED = GuidedColorizationConfig(colormap=FIXED_KELVIN)
 OVERLAY = OverlayConfig(colormap=FIXED_KELVIN, thermal_weight=0.55)
 
 
@@ -208,8 +208,8 @@ def main() -> int:
         "",
         "Methods:",
         "  A — standard inferno colormap with fixed 295–320 K limits",
-        "  B — RGB luminance guided filter on colormap RGB (conservative edge_mix=0.35)",
-        "  C — overlay baseline (55% thermal colormap + 45% RGB context)",
+        "  B — method-A colours plus RGB land-cover boundary lines (cyan; not temperature)",
+        "  C — overlay (55% thermal colormap + 45% true-colour RGB, 2-98% stretch)",
         "",
         "Invalid pixels: transparent (alpha=0) with neutral RGB placeholder.",
         "",

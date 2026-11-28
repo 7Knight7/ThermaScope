@@ -101,3 +101,32 @@ def test_single_patch_job_cpu(client: TestClient):
     from backend.config import UI_RUNS_ROOT
 
     assert (UI_RUNS_ROOT / job_id / "stages" / "refined.png").is_file()
+
+
+def test_unknown_api_path_is_json_404(client: TestClient):
+    r = client.get("/api/does-not-exist")
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("application/json")
+
+
+def test_health_supports_head(client: TestClient):
+    assert client.head("/api/health").status_code == 200
+
+
+def test_health_does_not_leak_server_paths(client: TestClient):
+    assert "project_root" not in client.get("/api/health").json()
+
+
+def test_built_frontend_served_with_spa_fallback(client: TestClient):
+    from backend.config import FRONTEND_DIST
+
+    if not (FRONTEND_DIST / "index.html").is_file():
+        pytest.skip("frontend not built (npm run build)")
+    for path in ("/", "/studio", "/results?run=x"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/html")
+        assert '<div id="root">' in r.text
+    # Escaping the dist folder must not serve other project files.
+    r = client.get("/..%2Fbackend%2Fconfig.py")
+    assert "PROJECT_ROOT" not in r.text

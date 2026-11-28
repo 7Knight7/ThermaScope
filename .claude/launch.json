@@ -1,0 +1,62 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "app",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set THERMASCOPE_PORT=8020&& python -m backend"
+      ],
+      "port": 8020
+    },
+    {
+      "name": "api",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "backend"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "ui",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5173"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "api-stream",
+      "runtimeExecutable": "py",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "backend.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8010"
+      ],
+      "port": 8010
+    },
+    {
+      "name": "ui-stream",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set THERMASCOPE_API_PORT=8010&& npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174 --strictPort"
+      ],
+      "port": 5174
+    }
+  ]
+}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import matplotlib.pyplot as plt
 
-from colorization._boxfilter import guided_filter
+from colorization._boxfilter import box_filter
 from colorization.types import ColormapConfig, GuidedColorizationConfig, OverlayConfig
 
 
@@ -35,12 +35,44 @@ def kelvin_to_colormap_rgb(
 def reflectance_to_display_rgb(
     rgb_refl: np.ndarray,
     valid: np.ndarray,
-    display_max: float,
+    percentiles: tuple[float, float] = (2.0, 98.0),
 ) -> np.ndarray:
-    """Fixed linear scale to [0,1] for visualization (not physical sRGB)."""
-    disp = np.clip(rgb_refl / display_max, 0.0, 1.0)
-    disp[~valid] = 0.0
-    return disp
+    """True-colour (R, G, B) display in [0,1] from reflectance stored as SR_B2, SR_B3, SR_B4.
+
+    One linear stretch between the given percentiles of all valid values, shared by the three
+    channels so the colour balance is preserved (visualization only, not physical sRGB).
+    """
+    disp = np.asarray(rgb_refl, dtype=np.float64)[..., ::-1]  # blue, green, red -> red, green, blue
+    ok = valid & np.all(np.isfinite(disp), axis=-1)
+    out = np.zeros(disp.shape, dtype=np.float64)
+    if not ok.any():
+        return out
+    lo, hi = np.percentile(disp[ok], percentiles)
+    out[ok] = np.clip((disp[ok] - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+    return out
+
+
+def rgb_boundary_strength(
+    rgb_refl: np.ndarray,
+    valid: np.ndarray,
+    config: GuidedColorizationConfig,
+) -> np.ndarray:
+    """0..1 strength of land-cover boundaries in the RGB image (0 away from boundaries)."""
+    disp = reflectance_to_display_rgb(rgb_refl, valid, config.rgb_stretch_percentiles)
+    lum = 0.2989 * disp[..., 0] + 0.5870 * disp[..., 1] + 0.1140 * disp[..., 2]
+    w = valid.astype(np.float64)
+    # Normalized box smoothing so masked pixels do not create false boundaries.
+    lum = box_filter(lum * w, config.smooth_radius) / np.maximum(box_filter(w, config.smooth_radius), 1e-8)
+    gy, gx = np.gradient(lum)
+    mag = np.hypot(gx, gy)
+    inner = valid & (box_filter(w, 1) > 1 - 1e-9)  # skip the rim of masked areas
+    if not inner.any():
+        return np.zeros_like(mag)
+    lo, hi = np.percentile(mag[inner], config.edge_percentiles)
+    lo = max(lo, 1e-6)  # ignore round-off gradients in flat areas
+    strength = np.clip((mag - lo) / max(hi - lo, 1e-12), 0.0, 1.0)
+    strength[~inner] = 0.0
+    return strength
 
 
 def method_standard_colormap(
@@ -60,28 +92,19 @@ def method_rgb_guided(
     valid: np.ndarray,
     config: GuidedColorizationConfig,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """B: colormap base + conservative RGB luminance-guided smoothing."""
+    """B: method-A colours with RGB land-cover boundaries drawn as lines.
+
+    Colour still encodes temperature only: off-boundary pixels equal method A exactly, and the
+    lines use ``config.edge_color``, a hue absent from the thermal colormap. The lines show where
+    surfaces change in the RGB image; they are not thermal measurements.
+    """
     base = kelvin_to_colormap_rgb(thermal_k, valid, config.colormap)
-    gray = reflectance_to_display_rgb(rgb_refl, valid, config.rgb_reflectance_display_max)
-    guide = (0.2989 * gray[..., 0] + 0.5870 * gray[..., 1] + 0.1140 * gray[..., 2]).astype(np.float64)
-
-    gy, gx = np.gradient(guide)
-    edge_rgb = np.hypot(gx, gy)
-    ty, tx = np.gradient(thermal_k.astype(np.float64))
-    edge_t = np.hypot(tx, ty)
-    edge_rgb = edge_rgb / (np.nanmax(edge_rgb[valid]) + 1e-8)
-    edge_t = edge_t / (np.nanmax(edge_t[valid]) + 1e-8)
-    # Only allow RGB edges where thermal is relatively smooth (avoid inventing structure).
-    w = np.clip(config.edge_mix * edge_rgb * (1.0 - edge_t), 0.0, config.edge_mix)
-
-    refined = np.empty_like(base)
-    for c in range(3):
-        smoothed = guided_filter(guide, base[..., c], config.radius, config.eps)
-        refined[..., c] = (1.0 - w) * base[..., c] + w * smoothed
-    refined = np.nan_to_num(refined, nan=0.0)
-    refined[~valid] = 0.0
-    rgba = _apply_invalid_rgba(refined, valid, config.colormap.invalid_color)
-    return refined, rgba
+    alpha = (config.edge_opacity * rgb_boundary_strength(rgb_refl, valid, config))[..., None]
+    out = (1.0 - alpha) * base + alpha * np.asarray(config.edge_color, dtype=np.float64)
+    out = np.clip(np.nan_to_num(out, nan=0.0), 0.0, 1.0)
+    out[~valid] = 0.0
+    rgba = _apply_invalid_rgba(out, valid, config.colormap.invalid_color)
+    return out, rgba
 
 
 def method_rgb_overlay(
@@ -92,7 +115,7 @@ def method_rgb_overlay(
 ) -> tuple[np.ndarray, np.ndarray]:
     """C: configurable blend of thermal colormap and RGB context (baseline)."""
     thermal_rgb = kelvin_to_colormap_rgb(thermal_k, valid, config.colormap)
-    context = reflectance_to_display_rgb(rgb_refl, valid, config.rgb_reflectance_display_max)
+    context = reflectance_to_display_rgb(rgb_refl, valid, config.rgb_stretch_percentiles)
     a = float(config.thermal_weight)
     blend = a * thermal_rgb + (1.0 - a) * context
     blend = np.clip(blend, 0.0, 1.0)

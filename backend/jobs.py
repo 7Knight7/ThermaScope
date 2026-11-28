@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from backend.config import UI_RUNS_ROOT
-from pipeline.frozen_config import load_frozen_config
+from backend.config import STREAMING, UI_RUNS_ROOT
+from backend.config import frozen_config as load_frozen_config
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +130,11 @@ def _load_legacy_manifest(run_id: str) -> dict[str, Any] | None:
 def get_job(job_id: str) -> dict[str, Any] | None:
     with _lock:
         if job_id in _active:
-            return dict(_active[job_id])
+            job = dict(_active[job_id])
+            # Finished jobs expose the same top-level fields (patches, comparisons...) as saved runs.
+            if job.get("manifest"):
+                job = {**job, **job["manifest"], "logs": job["logs"]}
+            return job
     legacy = _load_legacy_manifest(job_id)
     if legacy:
         return legacy
@@ -183,6 +187,12 @@ def _run_job_body(job_id: str, job: dict[str, Any]) -> None:
         comparisons: list[dict[str, Any]] = []
 
         if job["mode"] == "single":
+            if STREAMING:
+                from backend.scenes import ensure_patch_local
+
+                _set_stage(job, "fetching_input",
+                           f"Streaming patch {job['patch_id']} from Planetary Computer (no scene download)...")
+                ensure_patch_local(job["scene_id"], job["patch_id"])
             _set_stage(job, "preparing_input", "Preparing synthetic LR thermal input...")
             _set_stage(job, "swinir_inference", "Running SwinIR ×2 inference...")
             _set_stage(job, "consistency_refinement", "Applying consistency refinement (β=1.0)...")
@@ -202,10 +212,30 @@ def _run_job_body(job_id: str, job: dict[str, Any]) -> None:
                 "preparing_input",
                 f"Validation sample: {job['num_patches']} patches, seed {job['seed']}...",
             )
-            _set_stage(job, "swinir_inference", "Running integrated pipeline on sample patches...")
-            patches_out = run_validation_sample(
-                cfg, model, out, num_patches=job["num_patches"], seed=job["seed"], model_info=model_info
-            )
+            if STREAMING:
+                # The stream cache holds only some patches, so pick from the full scene index
+                # (same rule as run_validation_sample) and fetch just those.
+                from backend.scenes import ensure_patch_local
+                from streaming.materialize import validation_sample_keys
+                from streaming.scene_index import load_scene_index
+
+                keys = validation_sample_keys(
+                    load_scene_index(job["scene_id"], build=True), job["num_patches"], job["seed"]
+                )
+                _set_stage(job, "fetching_input",
+                           f"Streaming {len(keys)} patches from Planetary Computer: {', '.join(keys)}...")
+                for key in keys:
+                    ensure_patch_local(job["scene_id"], key)
+                _set_stage(job, "swinir_inference", "Running integrated pipeline on sample patches...")
+                patches_out = [
+                    run_integrated_patch(cfg, job["scene_id"], key, model, out, model_info=model_info)
+                    for key in keys
+                ]
+            else:
+                _set_stage(job, "swinir_inference", "Running integrated pipeline on sample patches...")
+                patches_out = run_validation_sample(
+                    cfg, model, out, num_patches=job["num_patches"], seed=job["seed"], model_info=model_info
+                )
             _set_stage(job, "computing_metrics", "Computing per-patch metrics vs HR reference...")
             for entry in patches_out:
                 comparisons.append(
@@ -221,7 +251,9 @@ def _run_job_body(job_id: str, job: dict[str, Any]) -> None:
             "created_at": job["created_at"],
             "completed_at": _utc_now(),
             "pipeline_version": cfg.pipeline_version,
+            "colorization_version": cfg.colorization_version,
             "mode": job["mode"],
+            "data_source": "planetary_computer_stream" if STREAMING else "local_processed_qa",
             "scene_id": job.get("scene_id"),
             "patch_id": job.get("patch_id"),
             "patch_ids": [p["patch_id"] for p in patches_out],
@@ -284,9 +316,9 @@ def submit_job(
     if mode == "single":
         if not scene_id or not patch_id:
             raise ValueError("scene_id and patch_id required for single mode")
-        from pipeline.patch_refs import resolve_patch
+        from backend.scenes import check_patch_exists
 
-        resolve_patch(cfg.processed_root, scene_id, patch_id, degradation=cfg.degradation)
+        patch_id = check_patch_exists(scene_id, patch_id)
     else:
         scene_id = scene_id or "LC08_L2SP_144053_20250225_02_T1"
 

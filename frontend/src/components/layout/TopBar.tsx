@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom'
 import { useHealth } from '@/hooks/useHealth'
+import { COLORIZATION_VERSION } from '@/lib/api'
 import { useSelection } from '@/context/SelectionContext'
 import { HelpCircle } from 'lucide-react'
 
@@ -40,6 +41,22 @@ export function TopBar() {
             title={connected ? 'API connected' : error ?? 'Disconnected'}
           />
           <span className="text-muted">{connected ? 'API' : 'Offline'}</span>
+          {health?.data_source && (
+            <span
+              className="rounded-md bg-surface px-2 py-0.5 text-muted text-[10px] font-medium uppercase border border-border-slate"
+              title={health.data_source_note}
+            >
+              {health.data_source === 'stream' ? 'Streamed data' : 'Local data'}
+            </span>
+          )}
+          {health && health.colorization_version !== COLORIZATION_VERSION && (
+            <span
+              className="rounded-md bg-warning/15 px-2 py-0.5 text-warning text-[10px] font-medium uppercase"
+              title="The API process is running older code than this UI. Stop it and start it again (py -m backend)."
+            >
+              Restart API
+            </span>
+          )}
           {health?.inference_busy && (
             <span className="rounded-md bg-accent/10 px-2 py-0.5 text-accent text-[10px] font-medium uppercase">
               Inference

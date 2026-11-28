@@ -106,7 +106,50 @@ def render_stage_pngs(
     _save_rgba(stages_dir / "input_lr.png", lr_rgba)
     rel["input_lr"] = "stages/input_lr.png"
 
+    hr_k = _z_to_kelvin(sample["hr"][0], hr_valid, stats)
+    predictions = {
+        "LR input (60 m, shown at 30 m)": np.where(lr_valid_up, lr_up, np.nan),
+        "Bicubic": _z_to_kelvin(bic_z, hr_valid, stats),
+        "SwinIR": _z_to_kelvin(swin_z, hr_valid, stats),
+        "Refined (final)": _z_to_kelvin(refined_t, hr_valid, stats),
+    }
+    save_error_panel(stages_dir / "error_maps.png", predictions, hr_k)
+    rel["error_maps"] = "stages/error_maps.png"
+
     return rel
+
+
+ERROR_MAP_VMAX_K = 1.0
+
+
+def save_error_panel(path: Path, predictions: dict[str, np.ndarray], reference_k: np.ndarray) -> dict[str, float]:
+    """|prediction - 30 m reference| in Kelvin per method, on one shared 0-1 K scale.
+
+    Returns the mean absolute error per method over pixels valid in both arrays.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = len(predictions)
+    fig, axes = plt.subplots(1, n, figsize=(3.3 * n + 0.9, 3.9), layout="constrained")
+    means: dict[str, float] = {}
+    im = None
+    for ax, (name, pred) in zip(np.atleast_1d(axes), predictions.items()):
+        err = np.abs(pred - reference_k)
+        ok = np.isfinite(err)
+        means[name] = float(err[ok].mean()) if ok.any() else float("nan")
+        im = ax.imshow(np.where(ok, err, np.nan), cmap="magma", vmin=0.0, vmax=ERROR_MAP_VMAX_K)
+        ax.set_title(f"{name}\nmean error {means[name]:.3f} K", fontsize=9)
+        ax.axis("off")
+    cbar = fig.colorbar(im, ax=axes, fraction=0.025, pad=0.01, extend="max")
+    cbar.set_label("|prediction − 30 m reference| (K)")
+    fig.suptitle("Error maps: darker = closer to the 30 m Landsat reference", fontsize=10)
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+    return means
 
 
 def run_forward_for_metrics(

@@ -5,6 +5,7 @@ const STAGE_LABELS: Record<string, string> = {
   queued: 'Queued',
   validating: 'Validating input',
   loading_model: 'Loading model',
+  fetching_input: 'Streaming patch from Planetary Computer',
   preparing_input: 'Preparing thermal input',
   swinir_inference: 'Running SwinIR inference',
   consistency_refinement: 'Applying consistency refinement',

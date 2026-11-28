@@ -13,17 +13,19 @@ from matplotlib import cm
 from matplotlib.colors import Normalize
 from PIL import Image
 
-from backend.config import UI_CACHE_ROOT
-from backend.scenes import patch_metadata
+from backend.config import UI_CACHE_ROOT, frozen_config
+from backend.scenes import ensure_patch_local
+from colorization.methods import reflectance_to_display_rgb
+from colorization.types import COLORIZATION_VERSION
 from dataset_loader.physical import denormalize_from_scene_metadata
-from pipeline.frozen_config import load_frozen_config
 
 VMIN_K, VMAX_K, CMAP = 295.0, 320.0, "inferno"
 
 
 def _cache_path(scene_id: str, patch_id: str, kind: str) -> Path:
     safe_scene = scene_id.replace("/", "_")
-    return UI_CACHE_ROOT / safe_scene / f"patch_{patch_id}_{kind}.png"
+    # Versioned so previews rendered before the true-colour RGB fix are not reused.
+    return UI_CACHE_ROOT / safe_scene / f"patch_{patch_id}_{kind}_{COLORIZATION_VERSION}.png"
 
 
 def ensure_preview(scene_id: str, patch_id: str, kind: str) -> Path:
@@ -35,15 +37,17 @@ def ensure_preview(scene_id: str, patch_id: str, kind: str) -> Path:
     if path.is_file():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    cfg = load_frozen_config()
+    ensure_patch_local(scene_id, patch_id)
+    cfg = frozen_config()
     pref = resolve_patch(cfg.processed_root, scene_id, patch_id, degradation=cfg.degradation)
     ds = ThermalSatelliteDataset(cfg.processed_root, scene_ids=[scene_id], patch_indices=[pref.thermal_dataset_index])
     sample = ds[0]
     meta = ds.get_scene_metadata(scene_id)
     valid = sample["valid_mask"][0].numpy().astype(bool)
     if kind == "rgb":
-        rgb = sample["rgb"].permute(1, 2, 0).numpy()
-        rgb = np.clip(rgb, 0, 1)
+        # Patches store z-scored SR_B2, SR_B3, SR_B4; recover reflectance, then true colour.
+        _, refl = denormalize_from_scene_metadata(sample["thermal"][0].numpy(), sample["rgb"].permute(1, 2, 0).numpy(), meta)
+        rgb = reflectance_to_display_rgb(refl, valid)
         rgba = np.zeros((*rgb.shape[:2], 4), dtype=np.uint8)
         rgba[..., :3] = (rgb * 255).astype(np.uint8)
         rgba[..., 3] = np.where(valid, 255, 0).astype(np.uint8)

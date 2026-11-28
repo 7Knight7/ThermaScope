@@ -6,21 +6,64 @@
 
 - Python 3.10+ (`py -m pip install -r requirements.txt`)
 - Node.js 18+ for the frontend
-- `dataset/processed_qa/` and `pretrained/swinir/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.pth`
+- Internet access, **or** a local `dataset/processed_qa/` (see *Data source* below)
+- `pretrained/swinir/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.pth` (16 MB; downloaded automatically on the first run)
+
+## Data source: streamed patches (no dataset download)
+
+The full `dataset/processed_qa/` (~15.6 GB) is **not required**. When it is missing, the
+backend streams each patch you select from Microsoft Planetary Computer: it reads only the
+256 × 256 window it needs from the five Landsat bands (a few hundred KB), applies the same
+`qa_v1` masking, radiometric scaling and frozen per-scene z-score statistics, and caches the
+result in `dataset/processed_qa_stream/` (git-ignored, about 1 MB per patch). The existing
+pipeline then runs unchanged on that cache.
+
+- Patch numbering comes from `dataset/stream_index/<scene>.json` (committed, ~40 KB each). All
+  seven indexes are verified to have exactly the accepted/rejected window counts of
+  `processed_qa`, so patch IDs (e.g. Kerala `000096`) refer to the same windows.
+- `py -m scripts.verify_streaming_v1` streams the four frozen Kerala patches and checks: identical
+  valid masks, identical validation-sample selection, bicubic metrics identical to the frozen
+  multiscene CSV, and refined Kelvin within 1e-4 K of the frozen arrays (the ~2e-5 K residual is
+  float32 rounding in SwinIR between torch 2.9 and the torch 2.14 used for the frozen runs).
+- Choose the source with `THERMASCOPE_DATA_SOURCE=auto|local|stream` (default `auto`: local if
+  `dataset/processed_qa/processing_manifest.json` exists, otherwise stream). The top bar shows
+  *Streamed data* or *Local data*.
+- Pre-fetch demo patches before a presentation so it works offline:
+
+  ```powershell
+  py -m streaming fetch --scene-id LC08_L2SP_144053_20250225_02_T1 --patch-ids 96 448 1006 1116
+  py -m streaming fetch --scene-id LC08_L2SP_144048_20240427_02_T1 --patch-ids 91 485 996 1106
+  py -m streaming fetch --scene-id LC09_L2SP_137042_20230110_02_T1 --patch-ids 89 436 996 1105
+  py -m streaming status
+  ```
+
+  These are the patches **Validation sample** mode picks (4 patches, seed 42), so both single
+  runs and sample runs work offline. Cached demo set (works without internet):
+
+  | Scene | Role | Patches |
+  |-------|------|---------|
+  | Kerala `LC08_L2SP_144053_20250225_02_T1` | validation | 000096, 000120, 000448, 001006, 001116 |
+  | Deccan `LC08_L2SP_144048_20240427_02_T1` | locked test | 000091, 000485, 000996, 001106 |
+  | Assam `LC09_L2SP_137042_20230110_02_T1` | locked test | 000089, 000436, 000996, 001105 |
+
+  Any other patch needs internet; offline it fails with a clear "not cached" message.
+
+Streamed patches are for running and demonstrating the pipeline. Frozen evaluation results
+remain the reported numbers; do not rerun locked-test evaluations from the stream cache.
 
 ## Launch (Windows — two terminals)
 
 **Terminal 1 — API**
 
 ```powershell
-cd "c:\Users\HP\Downloads\ISRO project\Major-Project"
+# from the project folder
 py -m backend
 ```
 
 **Terminal 2 — UI**
 
 ```powershell
-cd "c:\Users\HP\Downloads\ISRO project\Major-Project\frontend"
+cd frontend
 npm install
 npm run dev
 ```

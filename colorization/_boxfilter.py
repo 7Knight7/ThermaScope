@@ -11,13 +11,15 @@ def box_filter(img: np.ndarray, radius: int) -> np.ndarray:
         return img.astype(np.float64, copy=True)
     r = radius
     pad = np.pad(img.astype(np.float64), ((r, r), (r, r)), mode="edge")
-    s = pad.cumsum(axis=0).cumsum(axis=1)
+    # Leading zero row/column so s[i, j] is the sum of pad[:i, :j].
+    s = np.pad(pad.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
     h, w = img.shape
-    a = s[2 * r : 2 * r + h, 2 * r : 2 * r + w]
-    b = s[0:h, 2 * r : 2 * r + w]
-    c = s[2 * r : 2 * r + h, 0:w]
+    k = 2 * r + 1
+    a = s[k : k + h, k : k + w]
+    b = s[0:h, k : k + w]
+    c = s[k : k + h, 0:w]
     d = s[0:h, 0:w]
-    return (a - b - c + d) / ((2 * r + 1) ** 2)
+    return (a - b - c + d) / (k * k)
 
 
 def guided_filter(guide: np.ndarray, src: np.ndarray, radius: int, eps: float) -> np.ndarray:

@@ -17,9 +17,27 @@ export function artifactUrl(rootKey: string, relativePath: string) {
   return `${API_BASE}/api/artifacts/${rootKey}/${clean}`
 }
 
+export function overviewUrl(sceneId: string) {
+  return `${API_BASE}/api/scenes/${encodeURIComponent(sceneId)}/overview`
+}
+
+export type PatchLocation = {
+  scene_id: string
+  patch_id: string
+  row: number
+  col: number
+  size: number
+  full_width: number
+  full_height: number
+  overview: { vmin_kelvin: number; vmax_kelvin: number; note: string } | null
+}
+
 export function previewUrl(sceneId: string, patchId: string, kind: 'thermal_colormap' | 'rgb') {
   return `${API_BASE}/api/scenes/${encodeURIComponent(sceneId)}/patches/${encodeURIComponent(patchId)}/preview/${kind}`
 }
+
+/** Must match colorization.types.COLORIZATION_VERSION in the backend. */
+export const COLORIZATION_VERSION = 'guided_colorization_v2'
 
 export type Health = {
   status: string
@@ -29,6 +47,9 @@ export type Health = {
   device: string
   inference_busy?: boolean
   missing_requirements?: string[]
+  data_source?: 'local' | 'stream'
+  data_source_note?: string
+  colorization_version?: string
 }
 
 export type SceneSummary = {
@@ -76,6 +97,10 @@ export type RunManifest = {
   run_id: string
   status: string
   stage?: string
+  mode?: string
+  colorization_version?: string
+  scene_id?: string
+  patch_id?: string
   output_root_key?: string
   runtime_s?: number
   patch_ids?: string[]
@@ -97,6 +122,8 @@ export type RunManifest = {
   logs?: string[]
   progress_message?: string
   error?: string
+  /** Older API builds return a just-finished job with its results nested here. */
+  manifest?: RunManifest
 }
 
 export const api = {
@@ -109,6 +136,10 @@ export const api = {
     ),
   patchMeta: (sceneId: string, patchId: string) =>
     request<Record<string, unknown>>(`/api/scenes/${encodeURIComponent(sceneId)}/patches/${encodeURIComponent(patchId)}`),
+  patchLocation: (sceneId: string, patchId: string) =>
+    request<PatchLocation>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/patches/${encodeURIComponent(patchId)}/location`,
+    ),
   frozenResults: (experiment: 'multiscene' | 'physics', role: 'validation' | 'test_locked') =>
     request<FrozenResults>(`/api/results/frozen?experiment=${experiment}&role=${role}`),
   frozenEval: () => request<Array<{ id: string; excerpt_lines: string[]; is_locked_test: boolean }>>('/api/frozen-evaluations'),
